@@ -1,73 +1,61 @@
+
 import streamlit as st
-from interface import render_interface, SAMPLE_TEXT, SAMPLE_TASK
+from interface import render_interface
+from pipeline import analyse_text as run_pipeline
+
 
 st.set_page_config(
     page_title="Task-Aware Privacy Guard",
-    page_icon="???",
+    page_icon="🔒",
     layout="wide"
 )
 
-def demo_analysis():
-
-    entities = [
-        {
-            "entity": "Priya Sharma",
-            "type": "PERSON",
-            "start": SAMPLE_TEXT.index("Priya Sharma"),
-            "end": SAMPLE_TEXT.index("Priya Sharma") + len("Priya Sharma")
-        },
-        {
-            "entity": "priya@example.com",
-            "type": "EMAIL_ADDRESS",
-            "start": SAMPLE_TEXT.index("priya@example.com"),
-            "end": SAMPLE_TEXT.index("priya@example.com") + len("priya@example.com")
-        },
-        {
-            "entity": "9876543210",
-            "type": "PHONE_NUMBER",
-            "start": SAMPLE_TEXT.index("9876543210"),
-            "end": SAMPLE_TEXT.index("9876543210") + len("9876543210")
-        }
-    ]
-
-    decisions = [
-        {
-            **entities[0],
-            "decision": "Retained",
-            "reason": "Name is required for the task."
-        },
-        {
-            **entities[1],
-            "decision": "Protected",
-            "reason": "Email is not required for the task."
-        },
-        {
-            **entities[2],
-            "decision": "Protected",
-            "reason": "Phone number is not required for the task."
-        }
-    ]
-
-    protected_text = (
-        "My name is Priya Sharma. "
-        "My email is [EMAIL] and "
-        "my phone number is [PHONE]."
-    )
-
-    verification = {
-        "status": "Passed",
-        "residual_entities": [],
-        "message": "No unintended sensitive entities in the sample."
-    }
-
-    return entities, decisions, protected_text, verification
-
-
 
 def analyse_text(text, task):
+    """Run the actual hybrid privacy-protection pipeline."""
 
-    # Temporary demonstration pipeline
-    return demo_analysis()
+    result = run_pipeline(text, task)
+
+    entities = result["entities"]
+    decisions = []
+
+    for item in result["decisions"]:
+        decision = item.get("action", "MASK")
+
+        decisions.append({
+            **item,
+            "decision": "Retained" if decision == "RETAIN" else "Protected",
+            "reason": item.get("reason", "Task relevance analysis completed.")
+        })
+
+    raw_verification = result["verification"]
+
+    verification = {
+    "status": (
+        "Passed"
+        if raw_verification["verification_status"]
+        == "NO_DETECTABLE_RESIDUAL_PII"
+        else "Failed"
+    ),
+    "message": (
+        f"Verification completed. "
+        f"{raw_verification['intentionally_retained_count']} "
+        f"intentionally retained entities; "
+        f"{raw_verification['residual_count']} "
+        f"residual entities detected."
+    ),
+    "residual_entities": raw_verification["residual_entities"],
+    "intentionally_retained_count":
+        raw_verification["intentionally_retained_count"]
+}
+
+    return (
+        result["original_text"],
+        entities,
+        decisions,
+        result["protected_text"],
+        verification
+    )
 
 
 render_interface(analyse_text)

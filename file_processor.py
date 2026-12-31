@@ -73,9 +73,12 @@ def extract_text(file_path):
         raise ValueError("Unsupported file format")
 
 
+
+
 def detect_faces(file_path):
-    print("\nDEBUG: Face detection started")
-    print("File:", os.path.abspath(file_path))
+
+    print("\nDEBUG: YuNet face detection started")
+    print("File:", file_path)
 
     image = cv2.imread(file_path)
 
@@ -83,39 +86,50 @@ def detect_faces(file_path):
         print("ERROR: Image could not be loaded")
         return []
 
-    print("Image dimensions:", image.shape)
+    height, width = image.shape[:2]
 
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    gray = cv2.equalizeHist(gray)
-
-    cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-    cascade = cv2.CascadeClassifier(cascade_path)
-
-    print("Cascade loaded:", not cascade.empty())
-
-    faces = cascade.detectMultiScale(
-        gray, scaleFactor=1.05, minNeighbors=5, minSize=(80, 80)
+    model_path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "face_detection_yunet_2026may.onnx"
     )
 
-    print("Faces found:", len(faces))
+    if not os.path.isfile(model_path):
+        raise FileNotFoundError(
+            f"YuNet model not found: {model_path}"
+        )
 
-    return [
-        {"x": int(x), "y": int(y), "width": int(w), "height": int(h)}
-        for x, y, w, h in faces
-    ]
+    detector = cv2.FaceDetectorYN.create(
+        model_path,
+        "",
+        (width, height),
+        0.7,
+        0.3,
+        5000
+    )
 
-def process_file(file_path):
-    text = extract_text(file_path)
-    entities = detect_pii(text)
+    _, faces = detector.detect(image)
 
-    ext = os.path.splitext(file_path)[1].lower()
-    faces = []
+    detected_faces = []
 
-    if ext in [".jpg", ".jpeg", ".png"]:
-        faces = detect_faces(file_path)
+    if faces is not None:
+        for face in faces:
 
-    return {
-        "text": text,
-        "entities": entities,
-        "faces": faces
-    }
+            x, y, w, h = face[:4]
+
+            x1 = max(0, int(x))
+            y1 = max(0, int(y))
+            x2 = min(width, int(x + w))
+            y2 = min(height, int(y + h))
+
+            if x2 > x1 and y2 > y1:
+                detected_faces.append({
+                    "x": x1,
+                    "y": y1,
+                    "width": x2 - x1,
+                    "height": y2 - y1
+                })
+
+    print("Faces found:", len(detected_faces))
+    print("Bounding boxes:", detected_faces)
+
+    return detected_faces

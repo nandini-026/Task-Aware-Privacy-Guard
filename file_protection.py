@@ -9,6 +9,29 @@ from file_processor import detect_faces
 from pipeline import analyse_text
 from pii_detector import detect_pii
 from verification import verify_protected_text
+def detect_image_pii(text):
+    """
+    Detect PII in OCR text while filtering weak,
+    isolated OCR-generated location predictions.
+    """
+    entities = detect_pii(text)
+    validated_entities = []
+
+    for item in entities:
+        entity = item["entity"].strip()
+
+        if item["type"] == "LOCATION":
+            # OCR can interpret short random character sequences
+            # as locations. Require stronger textual evidence.
+            if len(entity) < 4:
+                continue
+
+            if not any(char.isalpha() for char in entity):
+                continue
+
+        validated_entities.append(item)
+
+    return validated_entities
 
 def protect_txt_file(file_path, task_description, output_path=None):
     """
@@ -294,6 +317,61 @@ def protect_image_file(file_path, task_description, output_path=None):
                         "width": x2 - x1,
                         "height": y2 - y1
                     })
+        
+   
+    # Detect QR codes using 3x upscaled image.
+    qr_detector = cv2.QRCodeDetector()
+
+    qr_scale = 3
+
+    enlarged_qr_image = cv2.resize(
+        image,
+        None,
+        fx=qr_scale,
+        fy=qr_scale,
+        interpolation=cv2.INTER_CUBIC
+    )
+
+    qr_found, qr_points = qr_detector.detect(
+        enlarged_qr_image
+    )
+
+    qr_masked_regions = []
+
+    if qr_found and qr_points is not None:
+
+        points = qr_points.reshape(-1, 2) / qr_scale
+
+        x1 = max(0, int(points[:, 0].min()))
+        y1 = max(0, int(points[:, 1].min()))
+        x2 = min(
+            image.shape[1],
+            int(points[:, 0].max()) + 1
+        )
+        y2 = min(
+            image.shape[0],
+            int(points[:, 1].max()) + 1
+        )
+
+        if x2 > x1 and y2 > y1:
+
+            cv2.rectangle(
+                image,
+                (x1, y1),
+                (x2, y2),
+                (0, 0, 0),
+                -1
+            )
+
+            qr_masked_regions.append({
+                "x": x1,
+                "y": y1,
+                "width": x2 - x1,
+                "height": y2 - y1
+            })
+
+    print("QR codes masked:", len(qr_masked_regions))
+
 
     # Detect faces using the existing face detector.
     faces = detect_faces(file_path)
@@ -337,7 +415,7 @@ def protect_image_file(file_path, task_description, output_path=None):
     # Detect PII remaining in the protected image.
     verification = verify_protected_text(
         final_ocr_text,
-        detect_pii,
+        detect_image_pii,
         result["decisions"]
     )
 
@@ -367,6 +445,7 @@ def protect_image_file(file_path, task_description, output_path=None):
         "entities": result["entities"],
         "decisions": result["decisions"],
         "masked_regions": masked_boxes,
+        "qr_masked_regions": qr_masked_regions,
         "faces_detected": len(faces),
         "verification": verification,
         "final_ocr_text": final_ocr_text

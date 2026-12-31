@@ -35,11 +35,15 @@ CONTACT_TASK_KEYWORDS = (
     "contact details",
     "contact information",
     "contact list",
+    "contact directory",
+    "prepare a contact directory",
+    "create a contact directory",
+    "customer contact",
     "phone directory",
+    "create a phone directory",
     "list phone numbers",
     "list email addresses",
 )
-
 
 PERSON_TASK_KEYWORDS = (
     "personal introduction",
@@ -71,9 +75,12 @@ EXPLICIT_INCLUDE_PATTERNS = {
     ),
 
     "EMAIL_ADDRESS": (
-        r"\b(include|retain|keep|show|provide|extract|list)\b"
-        r".{0,35}\b(email address|email|e-mail)\b",
-    ),
+    r"\b(include|retain|keep|show|provide|extract|list)\b"
+    r".{0,35}\b(email address|email|e-mail)\b",
+
+    r"\b(with|and|along with)\b"
+    r".{0,35}\b(email addresses|email address|emails|email)\b",
+),
 
     "PERSON": (
         r"\b(include|retain|keep|show|provide|extract|list)\b"
@@ -173,12 +180,34 @@ def analyze_entity_relevance(
         }
 
     # Contact extraction tasks.
+    # Contact extraction tasks.
+    # Contact extraction tasks.
     if any(keyword in task for keyword in CONTACT_TASK_KEYWORDS):
-        if entity_type in {"PHONE_NUMBER", "EMAIL_ADDRESS"}:
-            return {
+
+        if entity_type == "PHONE_NUMBER":
+           return {
+            "action": "RETAIN",
+            "reason": "Phone numbers are required for this contact extraction task."
+           }
+
+        if entity_type == "EMAIL_ADDRESS":
+            if "contact details" in task or "contact information" in task:
+              return {
                 "action": "RETAIN",
-                "reason": "Contact information is required for this task."
+                "reason": "Complete contact details were requested."
+              }
+
+            return {
+                "action": "MASK",
+                "reason": "Email addresses were not requested for this contact directory task."
             }
+
+        if entity_type == "PERSON":
+            if "contact directory" in task or "phone directory" in task:
+               return {
+                "action": "RETAIN",
+                "reason": "Names are required for this directory task."
+               }
 
     # Personal writing tasks.
     if any(keyword in task for keyword in PERSON_TASK_KEYWORDS):

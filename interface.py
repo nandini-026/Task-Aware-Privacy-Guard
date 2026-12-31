@@ -12,7 +12,7 @@ from docx import Document
 
 import streamlit as st
 import pandas as pd
-
+import tempfile
 
 SAMPLE_TEXT = (
     "My name is Priya Sharma. "
@@ -43,10 +43,9 @@ def render_results(text, entities, decisions,
     st.divider()
     st.header("Privacy Analysis Results")
 
-    st.warning(
-        "Demonstration results only. "
-        "Actual detection and verification are not integrated."
-    )
+    st.success(
+    "Live backend analysis completed using the hybrid privacy-protection pipeline."
+)
 
     total = len(entities)
 
@@ -141,7 +140,7 @@ def render_results(text, entities, decisions,
         if verification["status"] == "Passed":
 
             st.success(
-                "Simulated verification passed."
+                "Verification completed: no detectable residual PII found."
             )
 
         else:
@@ -355,8 +354,10 @@ def render_file_workspace(mode):
                     st.markdown("#### Protected Output")
 
                     st.info(
-                        "Protected output will appear here "
-                        "after backend integration."
+                       "Enter synthetic text and describe the task. "
+                       "The system will detect PII, apply hybrid "
+                       "relevance analysis, protect unnecessary information "
+                       "and verify the output."
                     )
 
             st.subheader("Leakage Verification")
@@ -782,30 +783,27 @@ def render_interface(analyse_text):
 
                 st.warning("Please enter both required fields.")
 
-            elif text == SAMPLE_TEXT and task == SAMPLE_TASK:
-
-                st.session_state.results = analyse_text(text, task)
-
             else:
 
-                st.info(
-                    "Custom text analysis will be available "
-                    "after backend integration. "
-                    "Please use Load Sample Data for now."
-                )
+                try:
+                    with st.spinner("Detecting, protecting and verifying..."):
+                       st.session_state.results = analyse_text(text, task)
+
+                except Exception as e:
+                    st.error(f"Analysis failed: {e}")
 
     if st.session_state.results is not None:
 
-        entities, decisions, protected_text, verification = (
-            st.session_state.results
+        original_text, entities, decisions, protected_text, verification = (
+          st.session_state.results
         )
 
         render_results(
-            SAMPLE_TEXT,
-            entities,
-            decisions,
-            protected_text,
-            verification
+           original_text,
+           entities,
+           decisions,
+           protected_text,
+           verification
         )
 
     st.divider()
@@ -933,16 +931,22 @@ def create_sample_image():
     return image, entities
 
 
+
 def render_image_workspace():
 
-    from PIL import Image, ImageDraw, ImageOps
+    from PIL import Image, ImageOps
     from io import BytesIO
+    import tempfile
+    import os
+
+    from file_protection import protect_image_file
 
     st.subheader("Image Privacy Analysis")
 
     st.info(
-        "Prototype mode: use synthetic images only. "
-        "Automatic detection is pending."
+        "Image processing uses OCR, task-aware PII protection, "
+        "face detection and residual text verification. "
+        "Use synthetic images for testing."
     )
 
     mode = st.radio(
@@ -953,14 +957,17 @@ def render_image_workspace():
     )
 
     image = None
-    entities = []
+    image_bytes = None
+    filename = "sample_image.png"
 
     if mode == "Sample Image":
+        image, _ = create_sample_image()
 
-        image, entities = create_sample_image()
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        image_bytes = buffer.getvalue()
 
     else:
-
         uploaded = st.file_uploader(
             "Upload your image",
             type=["jpg", "jpeg", "png"],
@@ -968,11 +975,12 @@ def render_image_workspace():
         )
 
         if uploaded is not None:
-
             try:
+                image_bytes = uploaded.getvalue()
+                filename = uploaded.name
 
                 image = Image.open(
-                    BytesIO(uploaded.getvalue())
+                    BytesIO(image_bytes)
                 )
 
                 image = ImageOps.exif_transpose(
@@ -981,29 +989,28 @@ def render_image_workspace():
 
                 image.load()
 
-            except Exception:
+            except Exception as e:
+                st.error(f"Unable to read this image: {e}")
+                return
 
-                image = None
-                st.error("Unable to read this image.")
+    if image is None:
+        st.info("Choose or upload an image to begin.")
+        return
 
-    if image is not None:
+    col1, col2 = st.columns([2, 1])
 
-        left, right = st.columns([2, 1])
+    with col1:
+        st.image(
+            image,
+            caption="Original Image",
+            width="stretch"
+        )
 
-        with left:
-
-            st.image(
-                image,
-                caption="Original Image",
-                use_container_width=True
-            )
-
-        with right:
-
-            st.markdown("#### Image Details")
-            st.write("Width:", image.width, "px")
-            st.write("Height:", image.height, "px")
-            st.write("Format:", image.mode)
+    with col2:
+        st.markdown("#### Image Details")
+        st.write("Width:", image.width, "px")
+        st.write("Height:", image.height, "px")
+        st.write("Format:", image.mode)
 
     task = st.text_area(
         "Describe your task",
@@ -1018,196 +1025,186 @@ def render_image_workspace():
     analyse = st.button(
         "Analyse & Protect",
         type="primary",
-        use_container_width=True,
+        width="stretch",
         key="new_image_analyse"
     )
 
     if not analyse:
         return
 
-    if image is None:
-
-        st.warning("Please upload a valid image.")
-        return
-
     if not task.strip():
-
         st.warning("Please enter a task description.")
         return
 
-    if mode == "Upload Image":
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
 
-        st.info(
-            "Image received. Automatic OCR, face detection "
-            "and protection are pending backend integration."
-        )
-
-        return
-
-    if task.strip() != "Extract the student's name.":
-
-        st.info(
-            "This demonstration currently supports only "
-            "the predefined sample task."
-        )
-
-        return
-
-    protected = image.copy()
-    detected = image.copy()
-
-    protection_draw = ImageDraw.Draw(protected)
-    detection_draw = ImageDraw.Draw(detected)
-
-    decisions = []
-
-    for entity in entities:
-
-        box = tuple(entity["bbox"])
-
-        detection_draw.rectangle(
-            box,
-            outline="#8A76AB",
-            width=4
-        )
-
-        if entity["type"] == "PERSON":
-
-            decision = "Retained"
-            reason = "Name is required for the task."
-
-        else:
-
-            decision = "Protected"
-            reason = "Not required for the task."
-
-            protection_draw.rectangle(
-                box,
-                fill="#252238"
+            input_path = os.path.join(
+                temp_dir, filename
             )
 
-        decisions.append({
-            **entity,
-            "decision": decision,
-            "reason": reason
-        })
+            output_path = os.path.join(
+                temp_dir, "protected_image.png"
+            )
 
-    st.divider()
-    st.header("Image Privacy Analysis Results")
+            with open(input_path, "wb") as f:
+                f.write(image_bytes)
 
-    st.warning(
-        "Demonstration only: regions are predefined. "
-        "No OCR or automatic face detection has been performed."
-    )
+            with st.spinner(
+                "Running OCR, PII detection, protection and verification..."
+            ):
+                result = protect_image_file(
+                    input_path,
+                    task,
+                    output_path
+                )
 
-    total = len(entities)
+                protected_image = Image.open(
+                    result["output_file"]
+                ).convert("RGB")
 
-    retained = sum(
-        d["decision"] == "Retained"
-        for d in decisions
-    )
+                protected_image.load()
 
-    protected_count = total - retained
+                protected_bytes = protected_image.copy()
 
-    c1, c2, c3, c4 = st.columns(4)
+            decisions = []
 
-    c1.metric("Detected Regions", total)
-    c2.metric("Retained", retained)
-    c3.metric("Protected", protected_count)
-    c4.metric(
-        "Protection Rate",
-        f"{protected_count / total * 100:.0f}%"
-    )
+            for item in result["decisions"]:
+                decisions.append({
+                    "entity": item["entity"],
+                    "type": item["type"],
+                    "decision": (
+                        "Retained"
+                        if item["action"] == "RETAIN"
+                        else "Protected"
+                    ),
+                    "reason": item["reason"],
+                    "decision_method": item.get(
+                        "decision_method", "N/A"
+                    )
+                })
 
-    st.caption(
-        "Counts refer to predefined demonstration regions, "
-        "not automatic detection accuracy."
-    )
+            total = len(decisions)
 
-    st.subheader("Detected Sensitive Regions")
+            retained = sum(
+                item["decision"] == "Retained"
+                for item in decisions
+            )
 
-    st.image(
-        detected,
-        use_container_width=True
-    )
+            protected_count = total - retained
 
-    st.divider()
-    st.subheader("Image Comparison")
+            st.divider()
+            st.header("Image Privacy Analysis Results")
 
-    col1, col2 = st.columns(2)
+            st.success(
+                "Image processed using the actual backend pipeline."
+            )
 
-    with col1:
+            c1, c2, c3, c4 = st.columns(4)
 
-        st.markdown("#### Original Image")
+            c1.metric("Detected Entities", total)
+            c2.metric("Retained", retained)
+            c3.metric("Protected", protected_count)
 
-        st.image(
-            image,
-            use_container_width=True
-        )
+            c4.metric(
+                "Protection Rate",
+                f"{protected_count / total * 100:.1f}%"
+                if total else "0%"
+            )
 
-    with col2:
+            st.subheader("OCR Extracted Text")
+            st.text(result["ocr_text"] or "No text detected.")
 
-        st.markdown("#### Protected Image")
+            st.subheader("Image Comparison")
 
-        st.image(
-            protected,
-            use_container_width=True
-        )
+            col1, col2 = st.columns(2)
 
-    st.divider()
+            with col1:
+                st.markdown("#### Original Image")
+                st.image(image, width="stretch")
 
-    st.subheader("Protection Decisions")
+            with col2:
+                st.markdown("#### Protected Image")
+                st.image(
+                    protected_bytes,
+                    width="stretch"
+                )
 
-    df = pd.DataFrame(decisions)
+            st.subheader("Protection Decisions")
 
-    st.dataframe(
-        df[["entity", "type", "decision", "reason"]],
-        hide_index=True,
-        use_container_width=True
-    )
+            if decisions:
+                df = pd.DataFrame(decisions)
 
-    with st.expander("View Bounding Box Coordinates"):
+                st.dataframe(
+                    df,
+                    hide_index=True,
+                    width="stretch"
+                )
+            else:
+                st.info("No PII entities were detected.")
 
-        st.dataframe(
-            df[["entity", "type", "bbox"]],
-            hide_index=True,
-            use_container_width=True
-        )
+            st.write(
+                "Detected faces:",
+                result["faces_detected"]
+            )
 
-    st.subheader("Entity Distribution")
+            st.write(
+                "Text regions masked:",
+                len(result["masked_regions"])
+            )
 
-    chart_data = pd.DataFrame({
-        "Decision": ["Retained", "Protected"],
-        "Count": [retained, protected_count]
-    })
+            st.subheader("Residual Leakage Verification")
 
-    st.bar_chart(
-        chart_data,
-        x="Decision",
-        y="Count",
-        color="#8A76AB"
-    )
+            verification = result["verification"]
 
-    st.divider()
-    st.subheader("Residual Leakage Verification")
+            if verification["verification_status"] == (
+                "NO_DETECTABLE_RESIDUAL_PII"
+            ):
+                st.success(
+                    "No detectable residual text PII found."
+                )
+            else:
+                st.error(
+                    "Potential residual text PII detected."
+                )
 
-    st.info(
-        "Verification pending. The protected image must "
-        "be rescanned after backend integration."
-    )
+            st.write(
+                "Residual entities:",
+                verification["residual_count"]
+            )
+
+            if verification["residual_entities"]:
+                st.dataframe(
+                    pd.DataFrame(
+                        verification["residual_entities"]
+                    ),
+                    hide_index=True,
+                    width="stretch"
+                )
+
+            st.caption(
+                "Verification covers detectable residual text PII. "
+                "Face-blur effectiveness is not independently verified."
+            )
+
+            st.download_button(
+                "Download Protected Image",
+                data=protected_bytes_to_png(protected_bytes),
+                file_name="protected_image.png",
+                mime="image/png",
+                width="stretch"
+            )
+
+    except Exception as e:
+        st.error(f"Image protection failed: {e}")
+
+
+def protected_bytes_to_png(image):
+    from io import BytesIO
 
     buffer = BytesIO()
-
-    protected.save(buffer, format="PNG")
-
-    st.download_button(
-        "Download Protected Image",
-        data=buffer.getvalue(),
-        file_name="protected_sample.png",
-        mime="image/png",
-        use_container_width=True
-    )
-
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
 
 
 
@@ -1249,12 +1246,23 @@ def create_sample_document():
     return data
 
 
+
 def render_document_workspace():
+
+    import tempfile
+    import os
+    from io import BytesIO
+    from file_protection import (
+        protect_txt_file,
+        protect_docx_file,
+        protect_pdf_file
+    )
 
     st.subheader("Document Privacy Analysis")
 
     st.info(
-        "Prototype mode: Use synthetic documents only."
+        "Upload TXT, DOCX or text-based PDF documents. "
+        "Use synthetic data for testing."
     )
 
     mode = st.radio(
@@ -1266,124 +1274,25 @@ def render_document_workspace():
 
     data = None
     filename = ""
-    extracted = ""
-    pages = None
-    valid = False
 
     if mode == "Sample Document":
-
         data = create_sample_document()
         filename = "sample_document.pdf"
 
     else:
-
         uploaded = st.file_uploader(
             "Upload your document",
-            type=["pdf", "docx"],
+            type=["txt", "pdf", "docx"],
             key="document_dashboard_upload"
         )
 
         if uploaded is not None:
-
             data = uploaded.getvalue()
             filename = uploaded.name
 
-    if data is not None:
-
-        try:
-
-            if filename.lower().endswith(".pdf"):
-
-                with fitz.open(
-                    stream=data,
-                    filetype="pdf"
-                ) as pdf:
-
-                    pages = len(pdf)
-
-                    extracted = "\n".join(
-                        page.get_text()
-                        for page in pdf
-                    )
-
-                    if pages > 0:
-
-                        if pages > 1:
-
-                            selected = st.number_input(
-                                "Select page to preview",
-                                min_value=1,
-                                max_value=pages,
-                                value=1
-                            )
-
-                        else:
-                            selected = 1
-
-                        preview = pdf[selected - 1]
-                        pix = preview.get_pixmap()
-
-                        st.subheader("Document Preview")
-
-                        st.image(
-                            pix.tobytes("png"),
-                            use_container_width=True
-                        )
-
-                        valid = True
-
-            elif filename.lower().endswith(".docx"):
-
-                document = Document(BytesIO(data))
-
-                extracted = "\n".join(
-                    paragraph.text
-                    for paragraph in document.paragraphs
-                )
-
-                valid = True
-
-        except Exception:
-
-            st.error(
-                "Unable to read this document."
-            )
-
-    if valid:
-
-        st.subheader("Document Statistics")
-
-        c1, c2, c3, c4 = st.columns(4)
-
-        c1.metric(
-            "Pages",
-            pages if pages is not None else "N/A"
-        )
-
-        c2.metric(
-            "Words",
-            len(extracted.split())
-        )
-
-        c3.metric(
-            "Characters",
-            len(extracted)
-        )
-
-        c4.metric(
-            "Size (KB)",
-            round(len(data) / 1024, 2)
-        )
-
-        with st.expander(
-            "View Extracted Text",
-            expanded=True
-        ):
-
-            st.text(
-                extracted or
-                "No text extracted. OCR may be required."
-            )
+    if data is None:
+        st.info("Choose a sample or upload a document to begin.")
+        return
 
     task = st.text_area(
         "Describe your task",
@@ -1398,132 +1307,207 @@ def render_document_workspace():
     analyse = st.button(
         "Analyse & Protect",
         type="primary",
-        use_container_width=True,
+        width="stretch",
         key="document_dashboard_analyse"
     )
 
     if not analyse:
         return
 
-    if not valid:
-
-        st.warning("Please upload a valid document.")
-        return
-
     if not task.strip():
-
         st.warning("Please enter a task description.")
         return
 
-    if mode != "Sample Document":
+    try:
+        with tempfile.TemporaryDirectory() as temp_dir:
 
-        st.info(
-            "Document received successfully. "
-            "Automatic privacy protection is pending "
-            "backend integration."
-        )
+            input_path = os.path.join(temp_dir, filename)
+            output_path = os.path.join(
+                temp_dir,
+                "protected_" + filename
+            )
 
-        return
+            with open(input_path, "wb") as file:
+                file.write(data)
 
-    if task.strip() != "Extract the student's name.":
+            with st.spinner(
+                "Running detection, task relevance, protection and verification..."
+            ):
 
-        st.info(
-            "Please use the predefined sample task "
-            "for this demonstration."
-        )
+                extension = os.path.splitext(filename)[1].lower()
 
-        return
+                if extension == ".txt":
+                    result = protect_txt_file(
+                        input_path, task, output_path
+                    )
 
-    entities = [
-        {
-            "entity": "Priya Sharma",
-            "type": "PERSON",
-            "decision": "Retained"
-        },
-        {
-            "entity": "priya@example.com",
-            "type": "EMAIL_ADDRESS",
-            "decision": "Protected"
-        },
-        {
-            "entity": "9876543210",
-            "type": "PHONE_NUMBER",
-            "decision": "Protected"
-        }
-    ]
+                    protected_content = result["protected_text"]
 
-    protected_text = extracted.replace(
-        "priya@example.com", "[EMAIL]"
-    ).replace(
-        "9876543210", "[PHONE]"
-    )
+                    verification = result["verification"]
+                    decisions = result["decisions"]
+                    entities = result["entities"]
 
-    st.divider()
-    st.header("Document Privacy Analysis Results")
+                elif extension == ".docx":
+                    result = protect_docx_file(
+                        input_path, task, output_path
+                    )
 
-    st.warning(
-        "Synthetic demonstration only. "
-        "Sensitive entities are predefined."
-    )
+                    protected_content = None
+                    verification = None
+                    decisions = []
+                    entities = []
 
-    c1, c2, c3, c4 = st.columns(4)
+                    for paragraph_result in result["results"]:
+                        decisions.extend(
+                            paragraph_result["decisions"]
+                        )
+                        entities.extend(
+                            paragraph_result["entities"]
+                        )
 
-    c1.metric("Detected Entities", 3)
-    c2.metric("Retained", 1)
-    c3.metric("Protected", 2)
-    c4.metric("Protection Rate", "67%")
+                elif extension == ".pdf":
+                    result = protect_pdf_file(
+                        input_path, task, output_path
+                    )
 
-    st.subheader("Text Comparison")
+                    protected_content = None
+                    verification = None
+                    decisions = []
+                    entities = []
 
-    left, right = st.columns(2)
+                    for page_result in result["results"]:
+                        decisions.extend(
+                            page_result["decisions"]
+                        )
+                        verification = page_result["verification"]
 
-    with left:
+                else:
+                    st.error("Unsupported document format.")
+                    return
 
-        with st.container(border=True):
+            with open(output_path, "rb") as file:
+                protected_bytes = file.read()
 
-            st.markdown("#### Original Text")
-            st.text(extracted)
+            st.divider()
+            st.header("Document Privacy Analysis Results")
 
-    with right:
+            st.success(
+                "Document processed using the actual backend pipeline."
+            )
 
-        with st.container(border=True):
+            total = len(decisions)
+            retained = sum(
+                item["action"] == "RETAIN"
+                for item in decisions
+            )
+            protected_count = total - retained
 
-            st.markdown("#### Protected Text")
-            st.text(protected_text)
+            c1, c2, c3, c4 = st.columns(4)
 
-    st.subheader("Protection Decisions")
+            c1.metric("Detected Entities", len(entities))
+            c2.metric("Retained", retained)
+            c3.metric("Protected", protected_count)
+            c4.metric(
+                "Protection Rate",
+                f"{protected_count / total * 100:.1f}%"
+                if total else "0%"
+            )
 
-    st.dataframe(
-        pd.DataFrame(entities),
-        hide_index=True,
-        use_container_width=True
-    )
+            st.subheader("Protection Decisions")
 
-    st.subheader("Entity Distribution")
+            if decisions:
+                display_decisions = []
 
-    st.bar_chart(
-        pd.DataFrame({
-            "Decision": ["Retained", "Protected"],
-            "Count": [1, 2]
-        }),
-        x="Decision",
-        y="Count",
-        color="#8A76AB"
-    )
+                for item in decisions:
+                    display_decisions.append({
+                        "Entity": item["entity"],
+                        "Type": item["type"],
+                        "Decision": item["action"],
+                        "Reason": item.get("reason", "")
+                    })
 
-    st.divider()
-    st.subheader("Residual Leakage Verification")
+                st.dataframe(
+                    pd.DataFrame(display_decisions),
+                    hide_index=True,
+                    width="stretch"
+                )
+            else:
+                st.info("No PII entities detected.")
 
-    st.info(
-        "Actual verification is pending "
-        "backend integration."
-    )
+            if extension == ".txt":
+                st.subheader("Text Comparison")
 
-    st.download_button(
-        "Download Protected Sample Text",
-        data=protected_text,
-        file_name="protected_document.txt",
-        mime="text/plain",
-        use_container_width=True
-    )
+                left, right = st.columns(2)
 
+                with left:
+                    st.markdown("#### Original Text")
+                    st.text(data.decode("utf-8"))
+
+                with right:
+                    st.markdown("#### Protected Text")
+                    st.text(protected_content)
+
+            elif extension == ".docx":
+                st.write(
+                    "Processed paragraphs:",
+                    result["processed_paragraphs"]
+                )
+
+            elif extension == ".pdf":
+                st.write(
+                    "Processed pages:",
+                    result["processed_pages"]
+                )
+
+            if extension in [".txt", ".pdf"]:
+                st.subheader("Residual Leakage Verification")
+
+                if verification:
+                    if verification["verification_status"] == (
+                        "NO_DETECTABLE_RESIDUAL_PII"
+                    ):
+                        st.success(
+                            "No detectable residual PII found."
+                        )
+                    else:
+                        st.warning(
+                            "Potential residual PII detected."
+                        )
+
+                    st.write(
+                        "Residual entities:",
+                        verification["residual_count"]
+                    )
+
+                    if verification["residual_entities"]:
+                        st.dataframe(
+                            pd.DataFrame(
+                                verification["residual_entities"]
+                            ),
+                            hide_index=True,
+                            width="stretch"
+                        )
+
+            elif extension == ".docx":
+                st.info(
+                    "Paragraph-level verification results are "
+                    "available in the backend processing results."
+                )
+
+            st.download_button(
+                "Download Protected Document",
+                data=protected_bytes,
+                file_name="protected_" + filename,
+                mime={
+                    ".txt": "text/plain",
+                    ".pdf": "application/pdf",
+                    ".docx": (
+                        "application/vnd.openxmlformats-officedocument."
+                        "wordprocessingml.document"
+                    )
+                }[extension],
+                width="stretch"
+            )
+
+    except Exception as e:
+        st.error(f"Document protection failed: {e}")

@@ -8,7 +8,7 @@ selective protection and residual verification.
 """
 
 from pii_detector import detect_pii
-from relevance import analyze_relevance
+from hybrid_relevance import analyze_hybrid_relevance
 from privacy_protection import protect_text
 from verification import verify_protected_text
 
@@ -28,7 +28,7 @@ def analyse_text(text, task):
     entities = detect_pii(text)
 
     # 2. Analyse task relevance
-    decisions = analyze_relevance(task, entities)
+    decisions = analyze_hybrid_relevance(task, entities)
 
     # 3. Apply selective protection
     protected_text = protect_text(text, decisions)
